@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>App luyện từ tiếng Anh - Demo</title>
+  <style>
+    :root{--bg:#f8fbff;--card:#ffffff;--accent:#0b74de;--muted:#6b7280}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial; background:var(--bg); margin:0; padding:20px; color:#0f172a}
+    .container{max-width:820px;margin:0 auto}
+    .card{background:var(--card);border-radius:12px;padding:18px;box-shadow:0 6px 20px rgba(11,20,40,0.06);}
+    h1{margin:0 0 8px;font-size:20px}
+    p.small{margin:0;color:var(--muted);font-size:13px}
+    .controls{display:flex;gap:10px;margin-top:12px}
+    button{background:var(--accent);color:white;border:none;padding:10px 14px;border-radius:10px;cursor:pointer;font-weight:600}
+    button.secondary{background:#e6eefc;color:var(--accent);font-weight:700}
+    .big-word{font-size:48px;font-weight:800;margin-top:12px}
+    .score{font-size:28px;font-weight:700;margin-top:12px}
+    .message{font-size:18px;margin-top:8px}
+    .editor{margin-top:14px}
+    textarea{width:100%;height:90px;padding:8px;border-radius:8px;border:1px solid #e6eefc}
+    .row{display:flex;gap:8px;align-items:center}
+    .hint{font-size:13px;color:#374151}
+    .meter{height:10px;background:#e6eefc;border-radius:999px;margin-top:8px;overflow:hidden}
+    .meter > i{display:block;height:100%;background:linear-gradient(90deg,#60a5fa,#06b6d4);width:0%}
+    .confetti{pointer-events:none;position:fixed;left:0;right:0;top:0;bottom:0;overflow:hidden}
+    .confetti .c{position:absolute;top:-10px;width:10px;height:16px;opacity:0;transform:translateY(0);}
+    footer{margin-top:16px;font-size:12px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>App luyện từ tiếng Anh</h1>
+      <p class="small">Hướng dẫn (tiếng Việt ngắn gọn): Nhấn 🔊 để nghe phát âm chuẩn. Nhấn 🎤 để thu âm rồi nhấn Nộp để chấm điểm. Giáo viên có thể sửa hoặc thêm từ ở phần bên dưới.</p>
+
+      <div style="margin-top:14px">
+        <div class="row">
+          <div style="flex:1">
+            <div class="big-word" id="wordDisplay">apple</div>
+            <div class="hint">Từ đang luyện: <span id="wordLang">(English)</span></div>
+            <div class="controls">
+              <button id="playBtn">🔊 Nghe</button>
+              <button class="secondary" id="recordBtn">🎤 Ghi âm</button>
+              <button id="stopBtn" class="secondary" disabled>⏹ Dừng</button>
+              <button id="submitBtn" disabled>Nộp</button>
+              <button id="nextBtn" class="secondary">➡️ Từ tiếp</button>
+            </div>
+            <div class="meter" aria-hidden><i id="meterInner"></i></div>
+            <div class="score" id="scoreDisplay">Điểm: -</div>
+            <div class="message" id="messageArea"> </div>
+          </div>
+          <div style="width:160px;text-align:center">
+            <div style="font-size:13px;color:var(--muted);">Âm thanh</div>
+            <svg id="wave" width="140" height="80" viewBox="0 0 140 80"></svg>
+            <div style="height:6px"></div>
+            <div style="font-size:13px;color:var(--muted);">Trạng thái</div>
+            <div id="status" style="font-weight:700;margin-top:6px;color:#0b74de">Sẵn sàng</div>
+          </div>
+        </div>
+
+        <div class="editor card" style="margin-top:12px;padding:12px">
+          <strong>Danh sách từ (mỗi từ 1 dòng) — Giáo viên có thể sửa:</strong>
+          <textarea id="wordList">apple
+banana
+orange
+pear
+cat
+dog
+school
+book</textarea>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="saveListBtn">Lưu danh sách</button>
+            <button id="resetBtn" class="secondary">Reset về mẫu</button>
+          </div>
+          <p class="hint" style="margin-top:8px">Gợi ý: Cho học sinh luyện từng từ, app sẽ chấm điểm theo mức tương đồng transcript và hiển thị lời khen hoặc khuyến khích.</p>
+        </div>
+
+      </div>
+
+      <footer>Ghi chú: Chấm điểm sử dụng API nhận dạng giọng nói trên trình duyệt (Web Speech); chất lượng chấm điểm phụ thuộc vào micro và tiếng ồn môi trường.</footer>
+    </div>
+  </div>
+
+  <div class="confetti" id="confetti"></div>
+
+  <script>
+    // --- UI & state ---
+    const wordDisplay = document.getElementById('wordDisplay');
+    const playBtn = document.getElementById('playBtn');
+    const recordBtn = document.getElementById('recordBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const submitBtn = document.getElementById('submitBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const messageArea = document.getElementById('messageArea');
+    const meterInner = document.getElementById('meterInner');
+    const status = document.getElementById('status');
+
+    const wordListEl = document.getElementById('wordList');
+    const saveListBtn = document.getElementById('saveListBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    let words = wordListEl.value.trim().split(/\r?\n/).filter(Boolean);
+    let idx = 0;
+    let recordedBlob = null;
+
+    function setWord(i){
+      if(words.length === 0) return;
+      idx = ((i%words.length)+words.length)%words.length;
+      wordDisplay.textContent = words[idx].trim();
+      scoreDisplay.textContent = 'Điểm: -';
+      messageArea.textContent = '';
+      meterInner.style.width = '0%';
+    }
+    setWord(0);
+
+    // --- Play native pronunciation (SpeechSynthesis) ---
+    function speakNative(text){
+      if(!('speechSynthesis' in window)) { alert('Trình duyệt không hỗ trợ SpeechSynthesis.'); return; }
+      const u = new SpeechSynthesisUtterance(text);
+      // chọn giọng en-US nếu có
+      const voices = speechSynthesis.getVoices();
+      const voice = voices.find(v=>/en-US|en_GB|en-GB|en_US/i.test(v.lang)) || voices.find(v=>/en/i.test(v.lang));
+      if(voice) u.voice = voice;
+      u.lang = 'en-US';
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    }
+
+    playBtn.addEventListener('click', ()=>{
+      speakNative(wordDisplay.textContent);
+    });
+
+    // --- Recording (MediaRecorder) + visualizer ---
+    let mediaRecorder; let audioChunks = [];
+    let audioContext, analyser, dataArray, sourceNode;
+
+    async function startRecording(){
+      try{
+        const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = e=>audioChunks.push(e.data);
+        mediaRecorder.onstop = async ()=>{
+          recordedBlob = new Blob(audioChunks,{type:'audio/webm'});
+          submitBtn.disabled = false;
+          status.textContent = 'Đã ghi âm';
+        };
+        mediaRecorder.start();
+        setupVisualizer(stream);
+        status.textContent = 'Đang ghi âm...';
+        recordBtn.disabled = true; stopBtn.disabled = false; submitBtn.disabled = true;
+      }catch(e){
+        alert('Không thể lấy micro. Vui lòng cho phép truy cập micro.');
+      }
+    }
+
+    function stopRecording(){
+      if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      if(audioContext) { audioContext.close(); audioContext = null; }
+      stopBtn.disabled = true; recordBtn.disabled = false;
+      status.textContent = 'Dừng ghi âm';
+    }
+
+    function setupVisualizer(stream){
+      audioContext = new (window.AudioContext||window.webkitAudioContext)();
+      analyser = audioContext.createAnalyser();
+      analyser.fftSize = 256;
+      const bufferLength = analyser.frequencyBinCount;
+      dataArray = new Uint8Array(bufferLength);
+      sourceNode = audioContext.createMediaStreamSource(stream);
+      sourceNode.connect(analyser);
+      drawWave();
+    }
+
+    const svg = document.getElementById('wave');
+    function drawWave(){
+      if(!analyser) return;
+      analyser.getByteTimeDomainData(dataArray);
+      const w = svg.clientWidth; const h = svg.clientHeight;
+      let path = '';
+      for(let i=0;i<dataArray.length;i+=2){
+        const x = (i/dataArray.length)*w;
+        const v = dataArray[i]/128.0;
+        const y = (v * h/2);
+        path += (i===0? 'M':' L') + x + ' ' + y;
+      }
+      svg.innerHTML = '<path d="'+path+'" stroke="#0b74de" stroke-width="2" fill="none" stroke-linecap="round"/>';
+      requestAnimationFrame(drawWave);
+    }
+
+    // --- Scoring: use Web Speech Recognition to transcribe then compute similarity ---
+    function levenshtein(a,b){
+      a = a.toLowerCase(); b = b.toLowerCase();
+      const m = a.length, n = b.length;
+      if(m===0) return n; if(n===0) return m;
+      const dp = Array.from({length:m+1},()=>Array(n+1).fill(0));
+      for(let i=0;i<=m;i++) dp[i][0]=i;
+      for(let j=0;j<=n;j++) dp[0][j]=j;
+      for(let i=1;i<=m;i++){
+        for(let j=1;j<=n;j++){
+          dp[i][j] = Math.min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+        }
+      }
+      return dp[m][n];
+    }
+
+    function computeScore(target, transcript){
+      if(!transcript) return 1;
+      target = target.replace(/[^a-zA-Z ]/g,'').trim().toLowerCase();
+      transcript = transcript.replace(/[^a-zA-Z ]/g,'').trim().toLowerCase();
+      if(!target) return 1;
+      // compare word-by-word: take best match among words in transcript
+      const tWords = transcript.split(/\s+/).filter(Boolean);
+      let best = 0;
+      for(const w of tWords){
+        const d = levenshtein(target, w);
+        const maxlen = Math.max(target.length, w.length);
+        const sim = 1 - (d/maxlen);
+        if(sim>best) best = sim;
+      }
+      if(tWords.length===0) best = 0;
+      const rawScore = Math.round(Math.max(0, best) * 10);
+      return Math.max(1, Math.min(10, rawScore));
+    }
+
+    function showResult(score){
+      scoreDisplay.textContent = 'Điểm: ' + score + '/10';
+      meterInner.style.width = (score*10) + '%';
+      if(score >= 9){
+        messageArea.textContent = 'Excellent!';
+        playClap();
+        burstConfetti();
+        speakFeedback('Excellent! Good job');
+      } else if(score >= 7){
+        messageArea.textContent = 'Good!';
+        speakFeedback('Good!');
+      } else {
+        messageArea.textContent = 'You can do it better!';
+        speakFeedback('You can do it better! Try again.');
+      }
+    }
+
+    function speakFeedback(text){
+      if(!('speechSynthesis' in window)) return;
+      const u = new SpeechSynthesisUtterance(text);
+      const voices = speechSynthesis.getVoices();
+      const v = voices.find(v=>/en-US|en_GB|en-GB|en_US/i.test(v.lang)) || voices.find(v=>/en/i.test(v.lang));
+      if(v) u.voice = v; u.lang = 'en-US'; speechSynthesis.speak(u);
+    }
+
+    // small clap simulation using WebAudio (two short noise bursts)
+    function playClap(){
+      try{
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        function noiseBurst(time, duration, volume){
+          const bufferSize = ctx.sampleRate * duration;
+          const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          for(let i=0;i<bufferSize;i++) data[i] = (Math.random()*2-1) * Math.exp(-5*i/bufferSize);
+          const src = ctx.createBufferSource(); src.buffer = buffer;
+          const g = ctx.createGain(); g.gain.value = volume;
+          src.connect(g).connect(ctx.destination);
+          src.start(time);
+          src.stop(time + duration + 0.02);
+        }
+        const now = ctx.currentTime + 0.02;
+        noiseBurst(now, 0.08, 0.7);
+        noiseBurst(now + 0.09, 0.07, 0.6);
+        // close context after a bit
+        setTimeout(()=>{ ctx.close(); }, 800);
+      }catch(e){ console.log('clap fail',e); }
+    }
+
+    // confetti simple
+    function burstConfetti(){
+      const box = document.getElementById('confetti');
+      for(let i=0;i<40;i++){
+        const el = document.createElement('div'); el.className='c';
+        el.style.left = Math.random()*100 + '%';
+        el.style.background = ['#f97316','#60a5fa','#f43f5e','#34d399','#fde68a'][Math.floor(Math.random()*5)];
+        el.style.transform = `rotate(${Math.random()*360}deg)`;
+        el.style.opacity = 1; el.style.top = '-20px';
+        box.appendChild(el);
+        const dur = 1500 + Math.random()*1200;
+        el.animate([
+          {transform: `translateY(0) rotate(${Math.random()*360}deg)`, opacity:1},
+          {transform: `translateY(${600 + Math.random()*200}px) rotate(${Math.random()*720}deg)`, opacity:0}
+        ],{duration:dur, easing:'cubic-bezier(.2,.7,.2,1)'});
+        setTimeout(()=>el.remove(), dur+50);
+      }
+    }
+
+    // --- Use Web Speech Recognition to transcribe recorded audio by playing back and using recognition (fallback) ---
+    // Note: Web Speech API SpeechRecognition cannot accept arbitrary audio blobs directly. We'll attempt to use live recognition while playing blob via <audio> and feeding to microphone using loopback is not possible.
+    // Practical approach: use SpeechRecognition on a short live recording by asking user to speak clearly while recording; then immediately stop and run recognition on the recorded stream using SpeechRecognition's interim results.
+
+    // We'll attempt a simpler method: create a SpeechRecognition instance and ask user to press 'Record' and speak. When they stop, recognition.onresult provides transcript if supported.
+
+    let recognition;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    if(SpeechRecognition){
+      recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      recognition.interimResults = false; recognition.maxAlternatives = 3;
+      recognition.onstart = ()=>{ status.textContent = 'Recognition: đang nhận diện...'; };
+      recognition.onerror = (e)=>{ console.log('rec err', e); };
+      recognition.onend = ()=>{ status.textContent = 'Recognition: xong'; };
+      recognition.onresult = (ev)=>{
+        const transcript = Array.from(ev.results).map(r=>r[0].transcript).join(' ');
+        console.log('Transcript', transcript);
+        const score = computeScore(wordDisplay.textContent, transcript);
+        showResult(score);
+      };
+    }
+
+    // We'll wire recordBtn to use recognition when available for better transcript. Otherwise we still record and allow user to replay.
+
+    recordBtn.addEventListener('click', async ()=>{
+      if(recognition){
+        try{
+          // start recognition
+          recognition.start();
+          recordBtn.disabled = true; stopBtn.disabled = false; submitBtn.disabled = true;
+          status.textContent = 'Hãy nói: "' + wordDisplay.textContent + '"';
+        }catch(e){ console.log(e); }
+      } else {
+        // fallback: use MediaRecorder
+        await startRecording();
+      }
+    });
+
+    stopBtn.addEventListener('click', ()=>{
+      if(recognition){
+        try{ recognition.stop(); }catch(e){}
+        recordBtn.disabled = false; stopBtn.disabled = true;
+      } else {
+        stopRecording();
+      }
+    });
+
+    submitBtn.addEventListener('click', async ()=>{
+      // If we have recognition result already, it handled scoring. If not, try to transcribe by creating an audio element and using SpeechRecognition fallback is limited.
+      status.textContent = 'Đang chấm điểm...';
+      // If recognition isn't available but we have recordedBlob, try to play back and run recognition is not feasible. Instead show message to re-record with browser that supports SpeechRecognition.
+      if(!SpeechRecognition){
+        // fallback: attempt naive scoring using filename duration -> encourage reattempt
+        messageArea.textContent = 'Trình duyệt hiện không hỗ trợ nhận dạng giọng nói tự động. Vui lòng dùng Chrome/Edge và ấn "Ghi âm" rồi nói rõ để chấm điểm.';
+        status.textContent = 'Không hỗ trợ chấm tự động';
+        scoreDisplay.textContent = 'Điểm: -';
+        submitBtn.disabled = true;
+        return;
+      }
+      // If recognition is available but onresult already fired, nothing to do here.
+    });
+
+    nextBtn.addEventListener('click', ()=>{ setWord(idx+1); });
+
+    saveListBtn.addEventListener('click', ()=>{
+      words = wordListEl.value.trim().split(/\r?\n/).filter(Boolean);
+      setWord(0);
+      alert('Đã lưu danh sách ' + words.length + ' từ.');
+    });
+
+    resetBtn.addEventListener('click', ()=>{
+      wordListEl.value = 'apple\nbanana\norange\npear\ncat\ndog\nschool\nbook';
+      words = wordListEl.value.trim().split(/\r?\n/).filter(Boolean); setWord(0);
+    });
+
+    // On load, populate voices (some browsers populate asynchronously)
+    window.speechSynthesis.onvoiceschanged = ()=>{};
+
+    // Accessibility: keyboard shortcuts
+    window.addEventListener('keydown', (e)=>{
+      if(e.key === ' '){ e.preventDefault(); if(recordBtn.disabled) stopBtn.click(); else recordBtn.click(); }
+      if(e.key.toLowerCase() === 'p') playBtn.click();
+    });
+
+    // Informational: if SpeechRecognition missing, show hint
+    if(!SpeechRecognition){
+      const hint = document.createElement('div'); hint.style.marginTop='10px'; hint.style.color='#92400e'; hint.textContent = 'Gợi ý: Để chấm điểm tự động, hãy dùng trình duyệt Chrome hoặc Edge hỗ trợ Web Speech API (SpeechRecognition).';
+      document.querySelector('.card').appendChild(hint);
+    }
+
+  </script>
+</body>
+</html>
